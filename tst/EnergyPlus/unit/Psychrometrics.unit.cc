@@ -552,6 +552,9 @@ TEST_F(EnergyPlusFixture, Psychrometrics_PsyPsatFnTemp_Table)
         EXPECT_EQ(PsyPsatFnTemp(*state, T), PsyPsatFnTemp_raw(*state, T));
     }
 
+    Real64 const justAboveMin = std::nextafter(PsatTable::T_min, 0.0);
+    EXPECT_GE(PsyPsatFnTemp(*state, justAboveMin), PsyPsatFnTemp(*state, PsatTable::T_min));
+
     // Slope still jumps at the triple point (ice ~50.4 Pa/K, water ~44.4 Pa/K), same as _raw
     Real64 constexpr dT = 1.0e-3;
     auto slope = [&](auto fn, Real64 const T) { return (fn(*state, T + dT) - fn(*state, T)) / dT; };
@@ -562,6 +565,27 @@ TEST_F(EnergyPlusFixture, Psychrometrics_PsyPsatFnTemp_Table)
     EXPECT_NEAR(ice, slope(raw, 0.0), 0.01);
     EXPECT_NEAR(water, slope(raw, 0.02), 0.01);
     EXPECT_GT(ice - water, 5.0);
+}
+#endif
+
+#ifdef EP_psych_stats
+TEST_F(EnergyPlusFixture, Psychrometrics_PsyPsatFnTemp_Audit)
+{
+    state->init_state(*state);
+    state->dataGlobal->WarmupFlag = true;
+    state->dataPsychCache->clear_state();
+
+    PsyPsatFnTemp(*state, 20.0);
+    PsyPsatFnTemp(*state, -100.0);
+
+    ShowPsychrometricSummary(*state, state->files.audit);
+    auto const audit = state->files.audit.get_output();
+    EXPECT_NE(audit.find("\nPsyPsatFnTemp,2\n"), std::string::npos);
+#    ifdef EP_interp_PsyPsatFnTemp
+    EXPECT_NE(audit.find("\nPsyPsatFnTemp_raw,1\n"), std::string::npos);
+#    else
+    EXPECT_NE(audit.find("\nPsyPsatFnTemp_raw,2\n"), std::string::npos);
+#    endif
 }
 #endif
 
