@@ -995,14 +995,14 @@ namespace Psychrometrics {
 #ifdef EP_interp_PsyPsatFnTemp
 
     Real64 PsyPsatFnTemp_raw(EnergyPlusData &state,
-                             Real64 const T,                        // dry-bulb temperature {C}
-                             std::string_view const CalledFrom = "" // routine this function was called from (error messages)
-    );
+                             Real64 const T,                         // dry-bulb temperature {C}
+                             std::string_view const CalledFrom = "", // routine this function was called from (error messages)
+                             Real64 *dPdT = nullptr);                // optional saturation-pressure slope {Pa/K}, zero outside [-100, 200] C
 
     inline Real64 PsyPsatFnTemp(EnergyPlusData &state,
-                                Real64 const T,                        // dry-bulb temperature {C}
-                                std::string_view const CalledFrom = "" // routine this function was called from (error messages)
-    )
+                                Real64 const T,                         // dry-bulb temperature {C}
+                                std::string_view const CalledFrom = "", // routine this function was called from (error messages)
+                                Real64 *dPdT = nullptr)                 // optional saturation-pressure slope {Pa/K}, zero outside [-100, 200] C
     {
 #    ifdef EP_psych_stats
         ++state.dataPsychCache->NumTimesCalled[static_cast<int>(PsychrometricFunction::PsatFnTemp_cache)];
@@ -1013,17 +1013,20 @@ namespace Psychrometrics {
             int const j = static_cast<int>(u);
             Real64 const t = u - j;
             auto const &c = PsatTable::coefs[j];
+            if (dPdT) {
+                *dPdT = PsatTable::inv_h * (c[1] + t * (2.0 * c[2] + t * 3.0 * c[3]));
+            }
             return c[0] + (t * (c[1] + t * (c[2] + t * c[3])));
         }
-        return PsyPsatFnTemp_raw(state, T, CalledFrom);
+        return PsyPsatFnTemp_raw(state, T, CalledFrom, dPdT);
     }
 
 #else
 
     Real64 PsyPsatFnTemp(EnergyPlusData &state,
-                         Real64 const T,                        // dry-bulb temperature {C}
-                         std::string_view const CalledFrom = "" // routine this function was called from (error messages)
-    );
+                         Real64 const T,                         // dry-bulb temperature {C}
+                         std::string_view const CalledFrom = "", // routine this function was called from (error messages)
+                         Real64 *dPdT = nullptr);                // optional saturation-pressure slope {Pa/K}, zero outside [-100, 200] C
 
 #endif
 

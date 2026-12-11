@@ -1,6 +1,6 @@
 \section{Psychrometric services}\label{psychrometric-services}
 
-EnergyPlus has a full complement of psychrometric functions. All the routines are Fortran functions returning a single precision real value.~ All arguments and results are in SI units.
+The EnergyPlus psychrometric functions use SI units. The signatures below omit the EnergyPlus state argument where one is required.
 
 Note that each of the psychrometric routines has a ``calledfrom'' optional parameter -- this has been implemented in some of the calling routines and is useful when errors are detected during simulation for support personnel to figure out where the psych routine is called from.
 
@@ -116,9 +116,9 @@ Returns the humidity ratio in kilograms of water per kilogram of dry air as a fu
 
 Returns the humidity ratio in kilograms of water per kilogram of dry air as a function of dry bulb temperature {[}Tdb{]} (Celsius), relative humidity {[}RH{]} (fraction), and barometric pressure {[}Pb{]} (Pascals).
 
-\subsection{PsyPsatFnTemp (T,calledfrom)}\label{psypsatfntemp-tcalledfrom}
+\subsection{PsyPsatFnTemp (T,calledfrom,dPdT)}\label{psypsatfntemp-tcalledfrom}
 
-Returns the saturation pressure in Pascals as a function of the air saturation temperature {[}T{]} (Celsius).
+Returns the saturation pressure in Pa at temperature \texttt{T} in degrees Celsius. Pass the address of a \texttt{Real64} as the optional \texttt{dPdT} argument to obtain the slope of the returned pressure in Pa/K. Below $-100\,^{\circ}\mathrm{C}$ and above $200\,^{\circ}\mathrm{C}$ the function holds the pressure constant and reports a slope of zero.
 
 \subsection{PsyTsatFnHPb~ (H,Pb,calledfrom)}\label{psytsatfnhpb-hpbcalledfrom}
 

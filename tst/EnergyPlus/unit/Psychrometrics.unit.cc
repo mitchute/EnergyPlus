@@ -532,6 +532,68 @@ TEST_F(EnergyPlusFixture, Psychrometrics_PsyTwbFnTdbWPb_Test_Discontinuity)
     EXPECT_EQ(state->dataErrTracking->TotalWarningErrors, 1); // IDF version object
 }
 
+TEST_F(EnergyPlusFixture, Psychrometrics_PsyTwbFnTdbWPb_NearFreezing)
+{
+    // Test for #8502: near 0 C the iteration could step to about -670 C (out-of-range warning from PsyPsatFnTemp), or cycle
+    // around 0 C and stop without converging. Expected values are the roots of the same heat balance, found by bisection.
+    state->init_state(*state);
+    state->dataGlobal->WarmupFlag = false; // report warnings
+    has_err_output(true);
+    int const warningsBefore = state->dataErrTracking->TotalWarningErrors;
+
+    // Root on the ice side only. The iteration used to reach PsyPsatFnTemp at -670 C on the way.
+    EXPECT_NEAR(PsyTwbFnTdbWPb(*state, 4.15, 0.0019108, 102000.0), -0.5416, 0.001);
+
+    // Root on the ice side only. The iteration used to cycle around 0 C and return 0.0339 C after 101 iterations.
+    EXPECT_NEAR(PsyTwbFnTdbWPb(*state, 7.57, 0.000733, 101000.0), -0.5413, 0.001);
+
+    // The old solver's first 10% step from this dry bulb was smaller than its convergence tolerance.
+    EXPECT_NEAR(PsyTwbFnTdbWPb(*state, -0.000945, 0.0012884, 82183.5), -4.97839936, 0.0001);
+
+    // Roots on both sides (-0.1356 C on ice, 0.3874 C on liquid water): the liquid root is returned, as before
+    EXPECT_NEAR(PsyTwbFnTdbWPb(*state, 7.57, 0.001, 101000.0), 0.3874, 0.001);
+
+    EXPECT_EQ(state->dataErrTracking->TotalWarningErrors, warningsBefore);
+    EXPECT_FALSE(has_err_output(true));
+}
+
+TEST_F(EnergyPlusFixture, Psychrometrics_PsyTwbFnTdbWPb_Bounds)
+{
+    state->init_state(*state);
+
+    EXPECT_NEAR(PsyTwbFnTdbWPb(*state, -30.0, 0.001, 500.0), -47.09290, 0.0001);
+
+    // At the same positive dry bulb and humidity ratio, lowering the pressure below Psat(0 C) excludes a liquid root.
+    EXPECT_GT(PsyTwbFnTdbWPb(*state, 10.0, 0.001, 101325.0), 0.0);
+    EXPECT_NEAR(PsyTwbFnTdbWPb(*state, 10.0, 0.001, 500.0), -39.00849654, 0.0001);
+    // At high humidity the upper bound caps the result 0.1 C below the saturation temperature at 500 Pa.
+    EXPECT_NEAR(PsyTwbFnTdbWPb(*state, 10.0, 100.0, 500.0), -2.51597617, 0.0001);
+
+    // Either phase can reach the dry-bulb limit when the supplied air is supersaturated.
+    EXPECT_DOUBLE_EQ(PsyTwbFnTdbWPb(*state, -5.0, 0.004, 101325.0), -5.0);
+    EXPECT_DOUBLE_EQ(PsyTwbFnTdbWPb(*state, 5.0, 0.009, 101325.0), 5.0);
+
+    // Above the local boiling point, start below boiling and solve for the wet bulb of the unsaturated air.
+    Real64 const psat = PsyPsatFnTemp(*state, 37.0);
+    Real64 const ws = 0.62198 * psat / (101325.0 - psat);
+    Real64 const w = ((2501.0 - 2.326 * 37.0) * ws - 1.006 * (110.0 - 37.0)) / (2501.0 + 1.86 * 110.0 - 4.186 * 37.0);
+    EXPECT_NEAR(PsyTwbFnTdbWPb(*state, 110.0, w, 101325.0), 37.0, 0.0001);
+}
+
+TEST_F(EnergyPlusFixture, Psychrometrics_PsyPsatFnTemp_Derivative)
+{
+    state->init_state(*state);
+    state->dataGlobal->WarmupFlag = true;
+    // Include the exact-formula strip below the first table node and both sides of the triple point.
+    for (Real64 T : {-101.0, -99.995, -20.0, 0.0, 0.02, 20.0, 150.0, 201.0}) {
+        Real64 slope;
+        EXPECT_DOUBLE_EQ(PsyPsatFnTemp(*state, T, "", &slope), PsyPsatFnTemp(*state, T));
+        constexpr Real64 step = 1.0e-4;
+        Real64 const reference = (PsyPsatFnTemp(*state, T + step) - PsyPsatFnTemp(*state, T - step)) / (2.0 * step);
+        EXPECT_NEAR(slope, reference, 1.0e-6 * reference + 1.0e-10) << T;
+    }
+}
+
 #ifdef EP_interp_PsyPsatFnTemp
 TEST_F(EnergyPlusFixture, Psychrometrics_PsyPsatFnTemp_Table)
 {

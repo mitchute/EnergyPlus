@@ -350,31 +350,10 @@ namespace Psychrometrics {
         // This function provides the wet-bulb temperature from dry-bulb temperature,
         // humidity ratio and barometric pressure.
 
-        // METHODOLOGY EMPLOYED:
-        // Uses an Iterative procedure to calculate WetBulbTemperature
-
-        // Using/Aliasing
-        using General::Iterate;
-
-        // Return value
-        Real64 TWB; // result=> Temperature Wet-Bulb {C}
-
-        // FUNCTION PARAMETER DEFINITIONS:
-        int constexpr itmax(100); // Maximum No of Iterations
-
-        // FUNCTION LOCAL VARIABLE DECLARATIONS:
-        Real64 tBoil;    // Boiling temperature of water at given pressure
-        Real64 newW;     // Humidity ratio calculated with wet bulb guess
-        Real64 W;        // Humidity ratio entered and corrected as necessary
-        Real64 ResultX;  // ResultX is the final Iteration result passed back to the calling routine
-        Real64 WBT;      // Current Value of WetBulbTemperature
-        Real64 error;    // Deviation of dependent variable in iteration
-        Real64 X1;       // Independent variable in ITERATE
-        Real64 Y1;       // Dependent variable in ITERATE
-        Real64 Wstar;    // Humidity  ratio as a function of Sat Press of Wet Bulb
-        Real64 PSatstar; // Saturation pressure at wet bulb temperature
-        int iter;        // Iteration counter
-        int icvg;        // Iteration convergence flag
+        int constexpr itmax = 100;
+        Real64 tBoil; // Boiling temperature of water at the given pressure
+        Real64 W = dW;
+        int iter;
 
 #ifdef EP_psych_stats
         ++state.dataPsychCache->NumTimesCalled[static_cast<int>(PsychrometricFunction::TwbFnTdbWPb)];
@@ -408,7 +387,6 @@ namespace Psychrometrics {
         }
 #endif
 
-        W = dW;
         if (W < 0.0) {
 #ifdef EP_psych_errors
             if (W <= -0.0001) {
@@ -439,58 +417,71 @@ namespace Psychrometrics {
             W = 1.0e-5;
         }
 
-        // Initial temperature guess at atmospheric pressure
+        auto const caller = CalledFrom.empty() ? PsyRoutineNames[static_cast<int>(PsychrometricFunction::TwbFnTdbWPb)] : CalledFrom;
         if (Patm != state.dataPsychrometrics->last_Patm) {
-            tBoil =
-                PsyTsatFnPb(state, Patm, (CalledFrom.empty() ? PsyRoutineNames[static_cast<int>(PsychrometricFunction::TwbFnTdbWPb)] : CalledFrom));
+            tBoil = PsyTsatFnPb(state, Patm, caller);
             state.dataPsychrometrics->last_Patm = Patm;
             state.dataPsychrometrics->last_tBoil = tBoil;
         } else {
             tBoil = state.dataPsychrometrics->last_tBoil;
         }
 
-        // Set initial guess of WetBulbTemp=Entering Dry Bulb Temperature
-        WBT = TDB;
+        // The ice and liquid wet-bulb balances can both have a root. Prefer the liquid root if its residual at 0 C is nonnegative.
+        Real64 high = std::min(TDB, tBoil - 0.1);
+        bool liquid = false;
+        if (high >= 0.0) {
+            Real64 const psat0 = PsyPsatFnTemp(state, 0.0, caller);
+            liquid = Patm > psat0 && (W * (2501.0 + 1.86 * TDB) + 1.006 * TDB) * (Patm - psat0) >= 0.62198 * 2501.0 * psat0;
+        }
+        if (!liquid) {
+            high = std::min(high, 0.0);
+        }
+        Real64 low = liquid ? 0.0 : std::min(-100.0, high);
+        Real64 WBT = high;
 
-        // Initializing  value for iter
-        iter = 0;
+        // Clear the saturation humidity ratio's denominator in the heat balance:
+        // (Patm - Psat) * humidityTerm(Twb) - Psat * latentTerm(Twb) = 0.
+        // Both terms are linear in Twb on the selected phase, so only Psat needs a property lookup.
+        Real64 const latentHeat = liquid ? 2501.0 : 2830.0;
+        Real64 const humidityAtZero = W * (latentHeat + 1.86 * TDB) + 1.006 * TDB;
+        Real64 const humiditySlope = -1.006 - W * (liquid ? 4.186 : 2.1);
+        Real64 const latentAtZero = 0.62198 * latentHeat;
+        Real64 const latentSlope = -0.62198 * (liquid ? 2.326 : 0.24);
 
-        // Begin iteration loop
         for (iter = 1; iter <= itmax; ++iter) {
-
-            // Assigning a value to WBT
-            if (WBT >= (tBoil - 0.09)) {
-                WBT = tBoil - 0.1;
-            }
-
-            // Determine the saturation pressure for wet bulb temperature
-            PSatstar =
-                PsyPsatFnTemp(state, WBT, (CalledFrom.empty() ? PsyRoutineNames[static_cast<int>(PsychrometricFunction::TwbFnTdbWPb)] : CalledFrom));
-
-            // Determine humidity ratio for given saturation pressure
-            Wstar = 0.62198 * PSatstar / (Patm - PSatstar);
-
-            // Calculate new humidity ratio and determine difference from known
-            // humidity ratio which is wStar calculated earlier
-            if (WBT >= 0.0) {
-                newW = ((2501.0 - 2.326 * WBT) * Wstar - 1.006 * (TDB - WBT)) / (2501.0 + 1.86 * TDB - 4.186 * WBT);
+            Real64 dPsat;
+            Real64 const psat = PsyPsatFnTemp(state, WBT, caller, &dPsat);
+            Real64 const humidityTerm = humidityAtZero + humiditySlope * WBT;
+            Real64 const latentTerm = latentAtZero + latentSlope * WBT;
+            Real64 const residual = (Patm - psat) * humidityTerm - psat * latentTerm;
+            if (residual >= 0.0) {
+                if (WBT == high || residual == 0.0) {
+                    break; // Saturated/supersaturated at the upper limit, or an exact root
+                }
+                low = WBT;
+            } else if (residual < 0.0) {
+                high = WBT;
             } else {
-                newW = ((2830.0 - 0.24 * WBT) * Wstar - 1.006 * (TDB - WBT)) / (2830.0 + 1.86 * TDB - 2.1 * WBT);
-            }
-
-            // Check error, if not satisfied, calculate new guess and iterate
-            error = W - newW;
-
-            // Using Iterative Procedure to Calculate WetBulb
-            Iterate(ResultX, state.dataPsychrometrics->iconvTol, WBT, error, X1, Y1, iter, icvg);
-            WBT = ResultX;
-
-            // If converged, leave iteration loop.
-            if (icvg == 1) {
+                WBT = residual; // Propagate NaN and use the existing nonconvergence diagnostic.
+                iter = itmax + 1;
                 break;
             }
 
-        } // End of Iteration Loop
+            // Use Newton's step when the residual slope is negative and the trial stays in the bracket. Otherwise bisect.
+            Real64 const derivative = (Patm - psat) * humiditySlope - psat * latentSlope - dPsat * (humidityTerm + latentTerm);
+            Real64 next = 0.5 * (low + high);
+            if (derivative < 0.0) {
+                Real64 const trial = WBT - residual / derivative;
+                if (trial >= low && trial <= high) {
+                    next = trial;
+                }
+            }
+            bool const converged = std::abs(next - WBT) <= state.dataPsychrometrics->iconvTol;
+            WBT = next;
+            if (converged) {
+                break;
+            }
+        }
 
 #ifdef EP_psych_stats
         state.dataPsychCache->NumIterations[static_cast<int>(PsychrometricFunction::TwbFnTdbWPb)] += iter;
@@ -518,27 +509,12 @@ namespace Psychrometrics {
                                                state.dataPsychrometrics->iPsyErrIndex[static_cast<int>(PsychrometricFunction::TwbFnTdbWPb3)]);
             }
         }
-#endif
-
-        // Result is Temperature Wet Bulb
-        TWB = WBT;
-
-#ifdef EP_psych_errors
         if (FlagError) {
             ShowContinueError(state, std::format(" Resultant Temperature= {:.4f}", WBT));
         }
 #endif
 
-        // If (TempWetBulb)>(Dry Bulb Temp) , Setting (TempWetBulb)=(DryBulbTemp).
-        if (TWB > TDB) {
-            TWB = TDB;
-        }
-
-#ifdef generatetestdata
-        print(IOFiles::getSingleton().debug, "{}{}{}{}", TDB, dW, Patm, Twb);
-#endif
-
-        return TWB;
+        return WBT;
     }
 
 #ifdef EP_psych_errors
@@ -615,16 +591,16 @@ namespace Psychrometrics {
 #ifdef EP_interp_PsyPsatFnTemp
 
     Real64 PsyPsatFnTemp_raw([[maybe_unused]] EnergyPlusData &state,
-                             Real64 const T,                                    // dry-bulb temperature {C}
-                             [[maybe_unused]] std::string_view const CalledFrom // routine this function was called from (error messages)
-    )
+                             Real64 const T,                                     // dry-bulb temperature {C}
+                             [[maybe_unused]] std::string_view const CalledFrom, // routine this function was called from (error messages)
+                             Real64 *dPdT)
 
 #else
 
     Real64 PsyPsatFnTemp([[maybe_unused]] EnergyPlusData &state,
-                         Real64 const T,                                    // dry-bulb temperature {C}
-                         [[maybe_unused]] std::string_view const CalledFrom // routine this function was called from (error messages)
-    )
+                         Real64 const T,                                     // dry-bulb temperature {C}
+                         [[maybe_unused]] std::string_view const CalledFrom, // routine this function was called from (error messages)
+                         Real64 *dPdT)
 #endif
     {
         // FUNCTION INFORMATION:
@@ -699,6 +675,10 @@ namespace Psychrometrics {
         // Convert temperature from Centigrade to Kelvin.
         Real64 const Tkel(T + Constant::Kelvin); // Dry-bulb in REAL(r64) for function passing
 
+        if (dPdT) {
+            *dPdT = 0.0; // Constant saturation pressure outside the correlation range
+        }
+
         // If below -100C,set value of Pressure corresponding to Saturation Temperature of -100C.
         if (Tkel < 173.15) {
             Pascal = 0.001405102123874164;
@@ -713,6 +693,9 @@ namespace Psychrometrics {
             Real64 constexpr C6(-0.9484024e-12);
             Real64 constexpr C7(4.1635019);
             Pascal = std::exp(C1 / Tkel + C2 + Tkel * (C3 + Tkel * (C4 + Tkel * (C5 + C6 * Tkel))) + C7 * std::log(Tkel));
+            if (dPdT) {
+                *dPdT = Pascal * ((C7 - C1 / Tkel) / Tkel + C3 + Tkel * (2.0 * C4 + Tkel * (3.0 * C5 + 4.0 * C6 * Tkel)));
+            }
 
             // If above freezing, calculate saturation pressure over liquid water.
         } else if (Tkel <= 473.15) { // Tkel >= 173.15 // Tkel >= TriplePointOfWaterTempKelvin
@@ -724,6 +707,9 @@ namespace Psychrometrics {
             Real64 constexpr C12(-0.14452093e-7);
             Real64 constexpr C13(6.5459673);
             Pascal = std::exp(C8 / Tkel + C9 + Tkel * (C10 + Tkel * (C11 + Tkel * C12)) + C13 * std::log(Tkel));
+            if (dPdT) {
+                *dPdT = Pascal * ((C13 - C8 / Tkel) / Tkel + C10 + Tkel * (2.0 * C11 + 3.0 * C12 * Tkel));
+            }
 
             // If above 200C, set value of Pressure corresponding to Saturation Temperature of 200C.
         } else { // Tkel >= 173.15 // Tkel >= TriplePointOfWaterTempKelvin // Tkel > 473.15
@@ -747,7 +733,14 @@ namespace Psychrometrics {
             Real64 const A = phi2 + N1 * phi + N2;
             Real64 const B = N3 * phi2 + N4 * phi + N5;
             Real64 const C = N6 * phi2 + N7 * phi + N8;
-            Pascal = 1000000.0 * pow_4((2.0 * C) / (-B + std::sqrt((B * B) - 4.0 * A * C)));
+            Real64 const discriminantRoot = std::sqrt(B * B - 4.0 * A * C);
+            Real64 const beta = (2.0 * C) / (-B + discriminantRoot);
+            Pascal = 1000000.0 * pow_4(beta);
+            if (dPdT) {
+                // Differentiate A*beta^2 + B*beta + C = 0 with respect to phi, then P = 1e6*beta^4.
+                Real64 const dBeta = ((2.0 * phi + N1) * beta * beta + (2.0 * N3 * phi + N4) * beta + 2.0 * N6 * phi + N7) / discriminantRoot;
+                *dPdT = 4.0 * Pascal / beta * dBeta * (1.0 - N9 / ((Tkel - N10) * (Tkel - N10)));
+            }
 
             // If above 200C, set value of Pressure corresponding to Saturation Temperature of 200C.
         } else { // Tkel >= 173.15 // Tkel >= KelvinConv // Tkel > 473.15
