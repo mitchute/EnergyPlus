@@ -14027,12 +14027,14 @@ Schedule:Compact,
 
     EXPECT_EQ(1, state->dataUnitarySystems->numUnitarySystems); // only 1 unitary system above so expect 1 as number of unitary system objects
 
-    EXPECT_NEAR(thisSys->m_DesignHeatingCapacity, 1303.097, 0.01);
+    // The winter design day reaches a subfreezing wet bulb near its 0.5 C minimum dry bulb.
+    constexpr Real64 designHeatingCapacity = 1302.869; // W
+    EXPECT_NEAR(thisSys->m_DesignHeatingCapacity, designHeatingCapacity, 0.01);
     EXPECT_EQ(thisSys->m_DesignCoolingCapacity, 0.0);
-    EXPECT_NEAR(state->dataDXCoils->DXCoil(1).MSRatedTotCap(1), 325.774, 0.01);
-    EXPECT_NEAR(state->dataDXCoils->DXCoil(1).MSRatedTotCap(2), 651.549, 0.01);
-    EXPECT_NEAR(state->dataDXCoils->DXCoil(1).MSRatedTotCap(3), 977.323, 0.01);
-    EXPECT_NEAR(state->dataDXCoils->DXCoil(1).MSRatedTotCap(4), 1303.097, 0.01);
+    EXPECT_NEAR(state->dataDXCoils->DXCoil(1).MSRatedTotCap(1), 0.25 * designHeatingCapacity, 0.01);
+    EXPECT_NEAR(state->dataDXCoils->DXCoil(1).MSRatedTotCap(2), 0.50 * designHeatingCapacity, 0.01);
+    EXPECT_NEAR(state->dataDXCoils->DXCoil(1).MSRatedTotCap(3), 0.75 * designHeatingCapacity, 0.01);
+    EXPECT_NEAR(state->dataDXCoils->DXCoil(1).MSRatedTotCap(4), designHeatingCapacity, 0.01);
     EXPECT_NEAR(thisSys->m_HeatVolumeFlowRate[1], 0.0131, 0.0001);
     EXPECT_NEAR(thisSys->m_HeatVolumeFlowRate[2], 0.0262, 0.0001);
     EXPECT_NEAR(thisSys->m_HeatVolumeFlowRate[3], 0.0393, 0.0001);

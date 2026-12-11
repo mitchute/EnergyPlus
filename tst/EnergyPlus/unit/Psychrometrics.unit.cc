@@ -557,6 +557,23 @@ TEST_F(EnergyPlusFixture, Psychrometrics_PsyTwbFnTdbWPb_NearFreezing)
     EXPECT_FALSE(has_err_output(true));
 }
 
+TEST_F(EnergyPlusFixture, Psychrometrics_PsyWFnTdbTwbPb_PhaseBalance)
+{
+    state->init_state(*state);
+
+    // Independent ice and liquid heat-balance values at the phase boundary (kg water / kg dry air).
+    EXPECT_NEAR(0.00198971709, PsyWFnTdbTwbPb(*state, 5.0, -0.001, 101325.0), 1.0e-10);
+    EXPECT_NEAR(0.00176872733, PsyWFnTdbTwbPb(*state, 5.0, 0.0, 101325.0), 1.0e-10);
+
+    auto checkRoundTrip = [&](Real64 tdb, Real64 w, Real64 pb) {
+        Real64 const twb = PsyTwbFnTdbWPb(*state, tdb, w, pb);
+        EXPECT_NEAR(w, PsyWFnTdbTwbPb(*state, tdb, twb, pb), 1.0e-8) << "Tdb = " << tdb << ", Twb = " << twb;
+    };
+    checkRoundTrip(7.57, 0.000733, 101000.0); // The liquid-only inverse underestimated the humidity ratio by 48.65%.
+    checkRoundTrip(1.0, 0.002, 101325.0);
+    checkRoundTrip(-5.0, 0.001, 101325.0);
+}
+
 TEST_F(EnergyPlusFixture, Psychrometrics_PsyTwbFnTdbWPb_Bounds)
 {
     state->init_state(*state);

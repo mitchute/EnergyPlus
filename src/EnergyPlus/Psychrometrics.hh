@@ -1421,7 +1421,9 @@ namespace Psychrometrics {
                                         (CalledFrom.empty() ? PsyRoutineNames[static_cast<int>(PsychrometricFunction::WFnTdbTwbPb)]
                                                             : CalledFrom))); // Pressure at wet-bulb temperature {Pascals}
         Real64 const WET(0.62198 * PWET / (PB - PWET));                      // Humidity ratio at wet-bulb temperature
-        Real64 const W(((2501.0 - 2.381 * TWB) * WET - (TDB - TWB)) / (2501.0 + 1.805 * TDB - 4.186 * TWB)); // humidity ratio
+        // Below freezing use the ice balance from PsyTwbFnTdbWPb. At and above freezing use the liquid-water correlation.
+        Real64 const W = (TWB < 0.0) ? ((2830.0 - 0.24 * TWB) * WET - 1.006 * (TDB - TWB)) / (2830.0 + 1.86 * TDB - 2.1 * TWB)
+                                     : ((2501.0 - 2.381 * TWB) * WET - (TDB - TWB)) / (2501.0 + 1.805 * TDB - 4.186 * TWB);
 
         // Validity check
         if (W < 0.0) {
